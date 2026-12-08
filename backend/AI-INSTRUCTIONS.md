@@ -21,9 +21,8 @@ first explain why and propose a coordinated specification change.
 ## Goal
 
 The current example generates configurable weekday/date or legacy example
-images, converts them into EPD2 V1, and serves them over HTTP. It has no upload
-or user-provided image endpoint. Version selection and the `version` response
-field in the shared interface are not yet implemented.
+images, converts them into EPD2 V1 or V2, and serves them over HTTP. It has no
+upload or user-provided image endpoint.
 
 The firmware should download the image only when its SHA-256 hash has
 changed.
@@ -93,7 +92,7 @@ URL query parameter. Accept content ID, width, height, and ordered
 colors through `CONTENT_ID`/`content_id`, `WIDTH`/`width`/
 `display_width`, `HEIGHT`/`height`/`display_height`, and
 `COLORS`/`colors`/`color_config`/`display_colors`.
-The target interface also accepts optional `VERSION`/`version`: absent means
+The shared interface also accepts optional `VERSION`/`version`: absent means
 V1; an explicit value must be `1` or `2`. Invalid values return `400`.
 
 Missing or invalid keys return `403 Forbidden`. Unknown content IDs return

@@ -58,8 +58,7 @@ the end of the file; trailing bytes are invalid.
 ### 3.1 Block encoding
 
 The payload is a consecutive sequence of blocks. Blocks may cross row
-boundaries but must not cross plane boundaries. An encoder may choose block
-boundaries and raw or block encoding independently for each plane.
+boundaries but must not cross plane boundaries.
 
 Each block starts with a control byte `ABCDEFGH`, where `A` is the most
 significant bit. `AB` identifies the block type:

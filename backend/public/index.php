@@ -144,11 +144,16 @@ function createExampleImage(
     imagedestroy($image);
 }
 
-function validateEpd2(string $path, int $width, int $height, int $colorCount): void
+function validateEpd2(
+    string $path,
+    int $width,
+    int $height,
+    int $colorCount,
+    int $version = 1
+): void
 {
     $size = filesize($path);
-    $expected = App\ImageProcessor::totalSize($width, $height, $colorCount);
-    if ($size !== $expected) {
+    if ($size === false || ($version === 1 && $size !== App\ImageProcessor::totalSize($width, $height, $colorCount))) {
         throw new RuntimeException('Generated EPD file has an invalid size');
     }
 
@@ -156,19 +161,65 @@ function validateEpd2(string $path, int $width, int $height, int $colorCount): v
     if ($handle === false) {
         throw new RuntimeException('Could not read generated EPD file');
     }
-    $header = fread($handle, 5);
-    fclose($handle);
-    if ($header === false || strlen($header) !== 5) {
-        throw new RuntimeException('Generated EPD file has an invalid header');
-    }
-    $values = unpack('nwidth/nheight/Ccount', $header);
-    if (
-        $values === false
-        || $values['width'] !== $width
-        || $values['height'] !== $height
-        || $values['count'] !== $colorCount
-    ) {
-        throw new RuntimeException('Generated EPD file has an invalid header');
+
+    try {
+        if ($version === 1) {
+            $header = fread($handle, 5);
+            if ($header === false || strlen($header) !== 5) {
+                throw new RuntimeException('Generated EPD file has an invalid header');
+            }
+        } elseif ($version === 2) {
+            $header = fread($handle, 10);
+            if ($header === false || strlen($header) !== 10 || substr($header, 0, 5) !== "EPD2\x02") {
+                throw new RuntimeException('Generated EPD file has an invalid header');
+            }
+            $header = substr($header, 5);
+        } else {
+            throw new RuntimeException('Generated EPD file has an invalid version');
+        }
+
+        $values = unpack('nwidth/nheight/Ccount', $header);
+        if (
+            $values === false
+            || $values['width'] !== $width
+            || $values['height'] !== $height
+            || $values['count'] !== $colorCount
+        ) {
+            throw new RuntimeException('Generated EPD file has an invalid header');
+        }
+
+        if ($version === 2) {
+            $planeSize = App\ImageProcessor::planeSize($width, $height);
+            $pixelRemainder = ($width * $height) % 8;
+            $occupied = str_repeat("\0", $planeSize);
+            $literalHeader = App\ImageProcessor::literalLength($planeSize);
+            $recordHeader = pack('N', strlen($literalHeader) + $planeSize) . $literalHeader;
+            for ($plane = 0; $plane < $colorCount; $plane++) {
+                if (fread($handle, strlen($recordHeader)) !== $recordHeader) {
+                    throw new RuntimeException('Generated EPD file has an invalid plane record');
+                }
+                $data = fread($handle, $planeSize);
+                if ($data === false || strlen($data) !== $planeSize) {
+                    throw new RuntimeException('Generated EPD file has an invalid plane payload');
+                }
+                if ($pixelRemainder !== 0) {
+                    $unusedMask = (0xff << $pixelRemainder) & 0xff;
+                    if ((ord($data[$planeSize - 1]) & $unusedMask) !== 0) {
+                        throw new RuntimeException('Generated EPD file has nonzero padding bits');
+                    }
+                }
+                if (($occupied & $data) !== str_repeat("\0", $planeSize)) {
+                    throw new RuntimeException('Generated EPD file has overlapping color planes');
+                }
+                $occupied |= $data;
+            }
+        }
+
+        if ($version === 2 && ftell($handle) !== $size) {
+            throw new RuntimeException('Generated EPD file has trailing data');
+        }
+    } finally {
+        fclose($handle);
     }
 }
 
@@ -190,20 +241,22 @@ function ensureExampleImage(
     int $contentId,
     int $width,
     int $height,
-    array $colors
+    array $colors,
+    int $version
 ): array {
     $cacheDirectory = $config['cache_dir'];
     ensureCacheDirectory($cacheDirectory);
     $today = date('Y-m-d');
     $colorKey = hash('sha256', implode('|', $colors));
     $baseName = 'epd2-' . $contentId . '-' . $width . 'x' . $height . '-'
-        . substr($colorKey, 0, 16) . '-' . $today;
+        . substr($colorKey, 0, 16) . '-' . $today
+        . ($version === 2 ? '-v2' : '');
     $pngPath = $cacheDirectory . '/' . safeBaseName($baseName) . '.png';
     $epdPath = $cacheDirectory . '/' . safeBaseName($baseName) . '.epd';
 
     if (is_file($epdPath)) {
         try {
-            validateEpd2($epdPath, $width, $height, count($colors));
+            validateEpd2($epdPath, $width, $height, count($colors), $version);
             return ['png' => $pngPath, 'epd' => $epdPath];
         } catch (RuntimeException) {
             // Regenerate an invalid cache entry.
@@ -216,8 +269,8 @@ function ensureExampleImage(
 
     try {
         createExampleImage($temporaryPng, $contentId, $width, $height, $colors);
-        $processor->process($temporaryPng, $temporaryEpd, $width, $height, $colors);
-        validateEpd2($temporaryEpd, $width, $height, count($colors));
+        $processor->process($temporaryPng, $temporaryEpd, $width, $height, $colors, $version);
+        validateEpd2($temporaryEpd, $width, $height, count($colors), $version);
 
         if (!rename($temporaryPng, $pngPath) || !rename($temporaryEpd, $epdPath)) {
             throw new RuntimeException('Could not publish image cache files');
@@ -273,6 +326,27 @@ if ($path === '/api/display/current') {
     $widthValue = parameter($post, $get, ['WIDTH', 'width', 'display_width']);
     $heightValue = parameter($post, $get, ['HEIGHT', 'height', 'display_height']);
     $colorsValue = parameter($post, $get, ['COLORS', 'colors', 'color_config', 'display_colors']);
+    $versionProvided = false;
+    $versionValue = null;
+    foreach ([$post, $get] as $source) {
+        foreach (['VERSION', 'version'] as $name) {
+            if (array_key_exists($name, $source)) {
+                $versionProvided = true;
+                $versionValue = is_string($source[$name]) ? $source[$name] : null;
+                break 2;
+            }
+        }
+    }
+
+    if (!$versionProvided) {
+        $version = 1;
+    } elseif ($versionValue === '1') {
+        $version = 1;
+    } elseif ($versionValue === '2') {
+        $version = 2;
+    } else {
+        sendJson(['error' => 'Bad Request'], 400);
+    }
 
     if (
         $contentValue === null
@@ -330,11 +404,22 @@ if ($path === '/api/display/current') {
         . '|width=' . $width
         . '|height=' . $height
         . '|colors=' . $canonicalColors;
+    if ($version === 2) {
+        $canonical .= '|version=2';
+    }
     $responseId = hash('sha256', $canonical);
 
     try {
-        $cache = ensureExampleImage($processor, $config, $contentId, $width, $height, $colors);
-        validateEpd2($cache['epd'], $width, $height, count($colors));
+        $cache = ensureExampleImage(
+            $processor,
+            $config,
+            $contentId,
+            $width,
+            $height,
+            $colors,
+            $version
+        );
+        validateEpd2($cache['epd'], $width, $height, count($colors), $version);
         $hash = hashFile($cache['epd']);
         $size = filesize($cache['epd']);
         if (!is_int($size)) {
@@ -350,6 +435,7 @@ if ($path === '/api/display/current') {
             'width' => $width,
             'height' => $height,
             'colors' => $colors,
+            'version' => $version,
             'epd_file' => basename($cache['epd']),
         ];
         $temporaryMapping = $mappingPath . '.' . bin2hex(random_bytes(6)) . '.tmp';
@@ -373,6 +459,7 @@ if ($path === '/api/display/current') {
         'width' => $width,
         'height' => $height,
         'format' => 'EPD2',
+        'version' => $version,
         'size' => $size,
         'url' => '/api/display/image',
     ]);
@@ -402,6 +489,7 @@ if ($path === '/api/display/image') {
         || !is_string($mapping['epd_file'] ?? null)
         || !is_int($mapping['width'] ?? null)
         || !is_int($mapping['height'] ?? null)
+        || !in_array($mapping['version'] ?? 1, [1, 2], true)
         || !is_array($mapping['colors'] ?? null)
         || count($mapping['colors']) < 1
         || count($mapping['colors']) > 255
@@ -419,7 +507,8 @@ if ($path === '/api/display/image') {
             $epdPath,
             (int) $mapping['width'],
             (int) $mapping['height'],
-            count($mapping['colors'])
+            count($mapping['colors']),
+            (int) ($mapping['version'] ?? 1)
         );
         $hash = hashFile($epdPath);
         $size = filesize($epdPath);

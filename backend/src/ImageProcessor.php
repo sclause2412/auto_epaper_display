@@ -3,16 +3,21 @@ namespace App;
 
 class ImageProcessor
 {
-    private const HEADER_SIZE = 5;
+    private const V1_HEADER_SIZE = 5;
 
     public static function planeSize(int $width, int $height): int
     {
         return intdiv($width * $height + 7, 8);
     }
 
-    public static function totalSize(int $width, int $height, int $colorCount): int
+    public static function totalSize(
+        int $width,
+        int $height,
+        int $colorCount
+    ): int
     {
-        return self::HEADER_SIZE + self::planeSize($width, $height) * $colorCount;
+        $planeSize = self::planeSize($width, $height);
+        return self::V1_HEADER_SIZE + $planeSize * $colorCount;
     }
 
     public function process(
@@ -20,8 +25,13 @@ class ImageProcessor
         string $epdPath,
         int $width,
         int $height,
-        array $colors
+        array $colors,
+        int $version = 1
     ): void {
+        if (!in_array($version, [1, 2], true)) {
+            throw new \InvalidArgumentException('Unsupported EPD2 version');
+        }
+
         $image = @imagecreatefrompng($pngPath);
         if ($image === false) {
             throw new \RuntimeException('Could not read generated PNG');
@@ -61,18 +71,45 @@ class ImageProcessor
             }
         }
 
-        $header = pack('nnC', $width, $height, count($colors));
-        $binary = $header . implode('', array_map(
+        $planeData = array_map(
             static fn(string $color): string => $planes[$color],
             $colors
-        ));
-        $expectedSize = self::totalSize($width, $height, count($colors));
-        if (strlen($binary) !== $expectedSize) {
+        );
+        if ($version === 1) {
+            $binary = pack('nnC', $width, $height, count($colors)) . implode('', $planeData);
+        } else {
+            $binary = 'EPD2' . chr(2) . pack('nnC', $width, $height, count($colors));
+            foreach ($planeData as $plane) {
+                $payload = self::literalLength(strlen($plane)) . $plane;
+                $binary .= pack('N', strlen($payload)) . $payload;
+            }
+        }
+        $size = strlen($binary);
+        if ($version === 1 && $size !== self::totalSize($width, $height, count($colors))) {
             throw new \RuntimeException('Generated EPD file has an invalid size');
         }
-        if (file_put_contents($epdPath, $binary) !== $expectedSize) {
+        if (file_put_contents($epdPath, $binary) !== $size) {
             throw new \RuntimeException('Could not write generated EPD file');
         }
+    }
+
+    public static function literalLength(int $length): string
+    {
+        $digits = '';
+        while ($length > 31) {
+            $digits = chr($length & 0x7f) . $digits;
+            $length = intdiv($length, 128);
+        }
+        if ($digits === '') {
+            return chr($length);
+        }
+
+        $encoded = chr(0x20 | $length);
+        $last = strlen($digits) - 1;
+        for ($i = 0; $i <= $last; $i++) {
+            $encoded .= chr(ord($digits[$i]) | ($i < $last ? 0x80 : 0));
+        }
+        return $encoded;
     }
 
     private function nearestColor(int $r, int $g, int $b): string

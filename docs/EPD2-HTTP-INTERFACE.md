@@ -1,7 +1,7 @@
 # EPD2 -- Shared HTTP Interface
 
-**Status:** Proposed specification for dynamic displays; version-aware backend
-and firmware support must be implemented before V2 is used.
+**Status:** Implemented by the backend; firmware version-aware support is
+required before a display requests V2.
 **Purpose:** Binding HTTP, caching and delivery interface shared by the PHP
 backend and ESP32 firmware.
 
@@ -14,6 +14,13 @@ The display declares its width, height and ordered, pipe-separated color
 configuration, for example `black|red`. The color names are known from the
 display request and must not affect image suitability if they differ; the
 existing V1 firmware validates width, height and color count.
+
+This interface defines transport and format behavior, not a mandatory content
+catalog. Content IDs are application-defined: the `0` and `1` weekday/date
+examples below describe the PHP demo backend only. Another backend may use
+different IDs and content or omit those examples entirely. It must still
+correctly implement the EPD2 version it advertises and the applicable
+requirements in this interface.
 
 ## 1. HTTP interface
 
@@ -53,7 +60,10 @@ value other than `1` or `2`, including an empty value, is invalid and returns
 generate or retrieve the requested version and return its matching metadata
 and image.
 
-`CONTENT_ID=0` and `CONTENT_ID=1` select the two example image variants:
+### Demo content in this PHP backend
+
+The PHP demo backend maps `CONTENT_ID=0` and `CONTENT_ID=1` to these example
+image variants; these mappings are not requirements for other implementations:
 
 - `CONTENT_ID=0` -- legacy example:
   - A white background.
@@ -69,15 +79,15 @@ and image.
     weekday name.
   - The same date in `DD.MM.YYYY` format below it.
 
-The server uses the current server date. The weekday/date cache therefore
-belongs to both a content ID and the date. Unknown content IDs must be rejected
-with `404 Not Found`.
+The demo server uses the current server date. Its weekday/date cache therefore
+belongs to both a content ID and the date. This demo returns `404 Not Found`
+for unknown content IDs; other backends define their own supported content IDs.
 
 The display size is determined by width and height. The server receives
 `COLORS`, accepts only supported display sizes and color configurations for
 the example implementation, and generates or retrieves the matching EPD2 file.
 
-For both content IDs:
+For both demo content IDs:
 
 - Exactly one supported logical color (`black` or `red`): render both text
   blocks in that single color.

@@ -2,12 +2,26 @@
 
 The backend generates EPD2 images for display configurations submitted by
 multiple devices and exposes metadata and binary image data through the EPD2
-API. The format is defined in [EPD2_v1.md](./EPD2_v1.md); the shared delivery
-contract is in [EPD2-HTTP-INTERFACE.md](./EPD2-HTTP-INTERFACE.md).
+API. The formats are defined in [EPD2_v1.md](./EPD2_v1.md) and
+[EPD2_v2.md](./EPD2_v2.md); the shared delivery contract is in
+[EPD2-HTTP-INTERFACE.md](./EPD2-HTTP-INTERFACE.md).
 
-The current backend emits V1 only. It does not yet implement the proposed
-version selection or return a `version` metadata field; supplying `VERSION`
-does not currently select V2. Version-aware delivery requires backend changes.
+Requests without `VERSION` receive V1. `VERSION=2` selects the current V2
+block format, with separate cache and response-ID entries from V1.
+
+This PHP backend is a demo/reference implementation, not a complete content
+service for every deployment. Its V2 encoder uses one Literal block per plane.
+The output is valid but not necessarily compact: this example does not follow
+the V2 specification's block-selection requirement. In particular, it does not
+consider Repeat, Copy or Zero-Run blocks. An independent backend must consider
+Literal, Repeat, Copy and Zero-Run blocks rather than defaulting to Literal.
+It should use an efficient, bounded block-encoding strategy rather than
+exhaustively searching when that would cost disproportionate time for
+marginal savings. It must also correctly implement and validate the selected
+EPD2 format and the shared HTTP contract.
+
+The demo validates only its own single-Literal-block representation; it is not
+a general-purpose validator for arbitrary valid V2 files.
 
 ## Requirements
 
@@ -18,34 +32,44 @@ does not currently select V2. Version-aware delivery requires backend changes.
 There are no third-party PHP dependencies.
 
 The example image cache is keyed by content ID, width, height, ordered colors,
-and date where applicable. A 10 x 10, one-color example is useful for protocol
-tests. The image processor uses 1-bit-per-pixel color planes and LSB-first
-packing. It prepends the 5-byte width/height/color-count header.
+version, and date where applicable. A 10 x 10, one-color example is useful for
+protocol tests. Both versions use 1-bit-per-pixel color planes and LSB-first
+packing. V1 prepends the 5-byte width/height/color-count header. The backend's
+V2 output uses the 10-byte magic/version/dimensions/color-count header and
+one length-prefixed, block-encoded record per color.
 
-Content ID 0 produces the legacy example: a white background, the English
-weekday name (for example `Tuesday`) in the upper text area, and the date in
-`DD.MM.YYYY` format in the lower text area. At the reference 800 x 480 size,
-the weekday is centered around y=190 and the date around y=300.
+The generated example images are provided as test material for checking an
+EPD2 implementation, including metadata and binary image delivery. Their
+content and IDs are demo fixtures, not required application content.
 
-Content ID 1 produces the same layout, but with the German weekday name (for
-example `Dienstag`) and the same date in `DD.MM.YYYY` format. Both variants
-change their cache entry when the server date changes.
+The demo assigns content ID 0 to a white-background example with the English
+weekday name (for example `Tuesday`) above the date in `DD.MM.YYYY` format.
+At the reference 800 x 480 size, the weekday is centered around y=190 and the
+date around y=300.
 
-With exactly one supported logical color, both text blocks use that color.
-With two or more supported colors, the weekday is red and the date is black;
-additional colors from the third position onward are ignored. The display
-supplies the plane order through the pipe-separated color string.
+The demo assigns content ID 1 to the same layout with a German weekday name
+(for example `Dienstag`). Both demo variants change their cache entry when
+the server date changes. These IDs and date examples are not reserved by EPD2
+or required by the HTTP interface. An independent backend may use its own
+content IDs and content, or omit these demo examples entirely.
+
+For these demo images, exactly one supported logical color is used for both
+text blocks. With two or more supported colors, the weekday is red and the date
+is black; additional colors from the third position onward are ignored. The
+display supplies the plane order through the pipe-separated color string.
 
 ## API
 
 - `POST /api/display/current` (also `GET`) returns `hash`, `response_id`,
-  `width`, `height`, `format`, `size`, and `url`.
+  `width`, `height`, `format`, `version`, `size`, and `url`.
 - `POST /api/display/image` (also `GET`) requires `response_id` and returns
   the matching EPD2 body as `application/octet-stream`.
 
 Metadata requests accept `CONTENT_ID`/`content_id`, `WIDTH`/`width`,
-`HEIGHT`/`height`, and `COLORS`/`colors`. The image size is computed from
-these values and is no longer fixed.
+`HEIGHT`/`height`, and `COLORS`/`colors`. They optionally accept
+`VERSION`/`version`: `1` or `2`; an omitted version defaults to V1, and an
+explicit empty or unsupported value returns `400 Bad Request`. The image size
+is the actual length of the generated body; V2 length depends on its blocks.
 
 Both endpoints require the `X-API-Key` HTTP header or the `API_KEY`/`api_key`
 field. Invalid or missing keys receive `403 Forbidden`. The image endpoint
