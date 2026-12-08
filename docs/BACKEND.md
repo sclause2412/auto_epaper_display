@@ -38,9 +38,16 @@ packing. V1 prepends the 5-byte width/height/color-count header. The backend's
 V2 output uses the 10-byte magic/version/dimensions/color-count header and
 one length-prefixed, block-encoded record per color.
 
-The generated example images are provided as test material for checking an
-EPD2 implementation, including metadata and binary image delivery. Their
-content and IDs are demo fixtures, not required application content.
+Example images can be generated as test material for checking an EPD2
+implementation, including metadata and binary image delivery. Their content
+and IDs are demo fixtures, not required application content.
+
+Run `php docs/examples.php` to generate the example PNGs in `docs/examples/`.
+The script requires PHP GD and creates examples at all supported resolutions
+and color counts. It generates solid fills, checkerboards, stripes, and
+geometric shape compositions; the `shapes` pattern is an approximation.
+Pass an optional output directory as the first argument to choose another
+location.
 
 The demo assigns content ID 0 to a white-background example with the English
 weekday name (for example `Tuesday`) above the date in `DD.MM.YYYY` format.
