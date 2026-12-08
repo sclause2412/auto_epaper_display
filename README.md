@@ -98,6 +98,7 @@ original firmware code and it will do it within minutes.
 
 - [`backend/`](./backend/) — PHP image-generation and EPD2 API.
 - [`firmware/`](./firmware/) — pioarduino/PlatformIO ESP32 firmware project.
+- [`display_simulate/`](./display_simulate/) — cross-platform desktop EPD2 display simulator.
 - [`docs/EPD2-SPECIFICATION.md`](./docs/EPD2-SPECIFICATION.md) — shared
   backend/firmware image protocol.
 - [`docs/HARDWARE.md`](./docs/HARDWARE.md) — display, board, and driver
@@ -116,6 +117,66 @@ original firmware code and it will do it within minutes.
    URL and API key there; these values are not compiled into the firmware.
 4. Check the hardware setup and remaining commissioning items in
    [`docs/HARDWARE.md`](./docs/HARDWARE.md).
+
+### Display simulator
+
+The desktop simulator runs on Windows, Linux and macOS and contacts the backend
+directly without a local server or browser CORS. Enter the backend base URL,
+API key, content ID, dimensions, ordered color names, and update interval.
+Settings are saved when edited and restored on startup
+from `settings.json` next to the executable. This includes the API key in
+plaintext; protect the file from unauthorized access and ensure the executable
+directory is writable. The key is not logged; use HTTPS for untrusted networks.
+At 100% zoom, the display is shown at one screen pixel per simulated pixel,
+independently of window size and display scaling. Use the zoom buttons to adjust
+the view from 25% to 400%, or click the percentage to reset it to 100%.
+The selected zoom is saved with the other settings.
+Scrollbars provide access to the full display, configuration and log when they
+do not fit in the window.
+
+To build a self-contained release for your computer, use the script in
+`display_simulate/`:
+
+- Windows: double-click `build.bat`.
+- macOS: double-click `build.command`.
+- Linux: run `sh display_simulate/build.sh` in a terminal, or double-click the
+  executable script if your desktop supports running shell scripts.
+
+On macOS and Linux, first make the scripts executable with
+`chmod +x display_simulate/build.command display_simulate/build.sh` if necessary.
+The scripts support x64 and ARM64, and require internet access for restoring
+packages. If the .NET 10 SDK is not installed, the scripts download it into
+`display_simulate/build/` and reuse it for subsequent builds. This ignored
+directory also contains build intermediates and can be deleted when no longer
+needed. Linux and macOS also require `curl` and `tar`.
+The result is a single `DisplaySimulator.exe` (Windows) or `DisplaySimulator`
+(Linux/macOS) in `display_simulate/bin/Release/<runtime>/`. Copy that file to
+the target machine; .NET does not need to be installed there. Native libraries
+are extracted to a writable temporary directory when the program starts.
+The executable is not signed or notarized, so operating-system security
+prompts may appear.
+
+Alternatively, with the .NET 10 SDK installed, run from source:
+
+```sh
+dotnet run --project display_simulate/DisplaySimulator.csproj
+```
+
+Run the focused protocol and headless UI tests with
+`dotnet run --project display_simulate/tests/DisplaySimulator.Tests.csproj`.
+
+The simulator starts its first check immediately, retains the image during
+simulated sleep, validates EPD2
+metadata, length, header and SHA-256, and skips unchanged images. Like the
+current firmware, all failures (including 403) are retried four times at
+one-minute intervals; after the fifth failure it shows the common error and
+waits one hour. It restores the image after recovery even if its hash is
+unchanged. Stop and start clears the volatile hash. Keep the application
+running for scheduled checks.
+
+The simulator models protocol and visible state, not Wi-Fi, setup mode, power
+consumption, controller timing, or hardware failures. It supports named colors,
+up to 4096 pixels per dimension and a 32 MiB EPD2 body.
 
 ## Security
 
