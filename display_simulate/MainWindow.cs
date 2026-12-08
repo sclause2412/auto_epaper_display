@@ -16,7 +16,7 @@ namespace DisplaySimulator;
 internal sealed class MainWindow : Window
 {
     private sealed record SavedSettings(string Width, string Height, string Colors, string Url,
-        string ApiKey, string ContentId, string Interval, int ZoomPercent = 100);
+        string ApiKey, string ContentId, string Interval, int ZoomPercent = 100, int? EpdVersion = null);
     private sealed record LogEntry(string Text, NetworkExchange? Exchange);
 
     private static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
@@ -24,6 +24,7 @@ internal sealed class MainWindow : Window
     private readonly TextBox width = new() { Text = "800" };
     private readonly TextBox height = new() { Text = "480" };
     private readonly TextBox colors = new() { Text = "black|red" };
+    private readonly ComboBox epdVersion = new() { ItemsSource = new[] { "V1", "V2" }, SelectedIndex = 0 };
     private readonly TextBox url = new();
     private readonly TextBox apiKey = new();
     private readonly TextBox contentId = new() { Text = "0" };
@@ -69,6 +70,7 @@ internal sealed class MainWindow : Window
         AddField(fields, "Width (pixels)", width);
         AddField(fields, "Height (pixels)", height);
         AddField(fields, "Colors (in order, separated by |)", colors);
+        AddField(fields, "EPD version", epdVersion);
         AddField(fields, "Server base URL", url);
         fields.Children.Add(new TextBlock
         {
@@ -204,6 +206,7 @@ internal sealed class MainWindow : Window
             {
                 if (change.Property == TextBox.TextProperty) SaveSettings();
             };
+        epdVersion.SelectionChanged += (_, _) => SaveSettings();
         start.Click += (_, _) => Start();
         stop.Click += (_, _) => Stop();
         protocol.ExchangeCompleted = exchange =>
@@ -242,12 +245,14 @@ internal sealed class MainWindow : Window
             SavedSettings? saved = JsonSerializer.Deserialize<SavedSettings>(json, SettingsJsonOptions);
             if (saved is null || saved.Width is null || saved.Height is null || saved.Colors is null ||
                 saved.Url is null || saved.ApiKey is null || saved.ContentId is null || saved.Interval is null ||
-                saved.ZoomPercent is < 25 or > 400 || saved.ZoomPercent % 25 != 0)
+                saved.ZoomPercent is < 25 or > 400 || saved.ZoomPercent % 25 != 0 ||
+                saved.EpdVersion is not (null or 1 or 2))
                 throw new JsonException("Settings are incomplete or invalid.");
 
             width.Text = saved.Width;
             height.Text = saved.Height;
             colors.Text = saved.Colors;
+            epdVersion.SelectedIndex = (saved.EpdVersion ?? 1) - 1;
             url.Text = saved.Url;
             apiKey.Text = saved.ApiKey;
             contentId.Text = saved.ContentId;
@@ -267,7 +272,8 @@ internal sealed class MainWindow : Window
     private void SaveSettings()
     {
         var saved = new SavedSettings(width.Text ?? "", height.Text ?? "", colors.Text ?? "",
-            url.Text ?? "", apiKey.Text ?? "", contentId.Text ?? "", interval.Text ?? "", zoomPercent);
+            url.Text ?? "", apiKey.Text ?? "", contentId.Text ?? "", interval.Text ?? "", zoomPercent,
+            epdVersion.SelectedIndex + 1);
         string tempPath = Path.Combine(AppContext.BaseDirectory, $".settings-{Guid.NewGuid():N}.tmp");
         try
         {
@@ -304,6 +310,7 @@ internal sealed class MainWindow : Window
     {
         foreach (TextBox field in new[] { width, height, colors, url, apiKey, contentId, interval })
             field.IsEnabled = enabled;
+        epdVersion.IsEnabled = enabled;
         start.IsEnabled = enabled;
         stop.IsEnabled = !enabled;
     }
@@ -314,7 +321,8 @@ internal sealed class MainWindow : Window
         try
         {
             settings = SimulatorProtocol.ParseSettings(width.Text ?? "", height.Text ?? "", colors.Text ?? "",
-                url.Text ?? "", apiKey.Text ?? "", contentId.Text ?? "", interval.Text ?? "");
+                url.Text ?? "", apiKey.Text ?? "", contentId.Text ?? "", interval.Text ?? "",
+                epdVersion.SelectedIndex + 1);
         }
         catch (ArgumentException error)
         {

@@ -127,6 +127,8 @@ original firmware code and it will do it within minutes.
 The desktop simulator runs on Windows, Linux and macOS and contacts the backend
 directly without a local server or browser CORS. Enter the backend base URL,
 API key, content ID, dimensions, ordered color names, and update interval.
+Choose EPD version 1 or 2 alongside the display dimensions and colors; V1 is
+the default for existing settings, while V2 uses the block-encoded format.
 Settings are saved when edited and restored on startup
 from `settings.json` next to the executable. This includes the API key in
 plaintext; protect the file from unauthorized access and ensure the executable
