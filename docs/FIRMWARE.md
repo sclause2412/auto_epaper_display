@@ -71,18 +71,20 @@ Any non-negative 64-bit integer content ID can be configured; the example IDs
 count, and ordered color string are fixed in the firmware profile:
 800 x 480 and `black|red`. They are not user settings because this panel has
 only this supported configuration. The device sends the content ID and these
-fixed display parameters, together with the API key, in a POST to
-`/api/display/current`. The server returns both `hash` and `response_id`.
-The existing firmware sends no format version and ignores a metadata `version`
-field; the proposed interface defaults such requests to V1.
+fixed display parameters, together with its selected format version and API
+key, in a POST to `/api/display/current`. The server returns `hash`,
+`response_id`, selected version and exact body size. The current `esp32-v2`
+PlatformIO environment selects V2; `esp32-v1` builds the retained V1
+implementation. A firmware build supports one version only and never falls
+back to another.
 
 The device compares the image hash with the last successfully displayed hash
 and downloads only changed images. The image POST includes `response_id`;
 missing or unknown response IDs are server errors. Image data is received in
-fixed 512-byte chunks. The five-byte header is checked against the fixed panel
-geometry and two-color count, and the body length is independently derived
-before the image planes are streamed to controller RAM. The ESP32 does not
-allocate a complete framebuffer or complete color planes. The last displayed
+fixed-size buffers. V1 checks its five-byte header and derived body length;
+V2 validates its magic/version header and decodes bounded plane blocks into
+controller RAM. The ESP32 does not allocate a complete framebuffer or complete
+color planes. The last displayed
 hash is kept in RTC RAM, not NVS. It survives scheduled deep-sleep wakeups so
 an unchanged image skips the download and refresh at the next update interval.
 It is explicitly cleared before the startup settings (boot) screen is shown,

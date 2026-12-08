@@ -1,19 +1,18 @@
 # EPD2 -- Shared HTTP Interface
 
-**Status:** Implemented by the backend; firmware version-aware support is
-required before a display requests V2.
+**Status:** Implemented by the backend and version-aware firmware.
 **Purpose:** Binding HTTP, caching and delivery interface shared by the PHP
 backend and ESP32 firmware.
 
 This interface specifies delivery of [EPD2 v1](./EPD2_v1.md) and
-[EPD2 v2](./EPD2_v2.md). The existing V1 firmware does not request or inspect
-a version and continues to use V1. See
+[EPD2 v2](./EPD2_v2.md). Each firmware build requests one version and rejects
+metadata for any other version. See
 [EPD2-FIRMWARE-STREAMING.md](./EPD2-FIRMWARE-STREAMING.md) for its requirements.
 
 The display declares its width, height and ordered, pipe-separated color
 configuration, for example `black|red`. The color names are known from the
-display request and must not affect image suitability if they differ; the
-existing V1 firmware validates width, height and color count.
+display request and must not affect image suitability if they differ; firmware
+validates width, height and color count.
 
 This interface defines transport and format behavior, not a mandatory content
 catalog. Content IDs are application-defined: the `0` and `1` weekday/date
@@ -138,10 +137,9 @@ version cannot be verified from that header alone. The returned `size` is the
 actual encoded body length; it must not be derived using V1's uncompressed
 size formula for V2.
 
-Existing V1 firmware sends no version parameter and ignores the new metadata
-field. The default therefore preserves its V1 response without changing that
-firmware. A V2 image must not be delivered for a V1 request: old firmware
-cannot identify V2 from the metadata and may reject or misinterpret the data.
+Firmware must always request its configured version. A V2 image must not be
+delivered for a V1 request: V1 has no binary version identifier and cannot
+decode V2 data.
 
 ### 1.4 Binary image
 
@@ -225,4 +223,5 @@ This file is the shared delivery interface agreement. Any change to header
 layout, width/height encoding, color count, plane order, byte encoding, file
 length, hash calculation, response ID, or API parameters must first be
 documented in the appropriate format and interface documents and then adopted
-by the relevant implementations. Existing V1 firmware remains unchanged.
+by the relevant implementations. Firmware builds select and validate exactly
+one version; the V1 implementation remains available in its own build profile.

@@ -71,15 +71,15 @@ chunk writes. A partial-window path exists separately in
 transfer.
 
 The EPD2 receiver in [`firmware/src/main.cpp`](../firmware/src/main.cpp)
-validates the five-byte header and derived body length, then streams configured
-planes through the hardware adapter in
+validates the selected version's header and body, then streams or decodes
+configured planes through the hardware adapter in
 [`firmware/src/epd_7in5b_v2.cpp`](../firmware/src/epd_7in5b_v2.cpp) using a
-fixed 512-byte transfer buffer. Chunks crossing the plane boundary are split
-between black and red, and chunks after the boundary are routed to red. This
-panel always uses its fixed 800 x 480 geometry and two planes in `black|red`
-order; these hardware properties are not provisioning settings. Firmware
-rejects an EPD2 header whose dimensions or plane count do not match that
-profile. Its setup screen is generated one row at a time with a 100-byte row
+fixed 512-byte HTTP buffer. V1 chunks crossing the plane boundary are split
+between black and red; V2 decodes plane records sequentially. This panel always
+uses its fixed 800 x 480 geometry and two planes in `black|red` order; these
+hardware properties are not provisioning settings. Firmware rejects an EPD2
+header whose dimensions or plane count do not match that profile. Its setup
+screen is generated one row at a time with a 100-byte row
 buffer; it does not allocate a framebuffer.
 
 ## EPD2 conversion, bit order, and plane layout

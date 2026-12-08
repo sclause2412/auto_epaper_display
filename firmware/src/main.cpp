@@ -424,7 +424,8 @@ static String metadataRequestBody(const DisplaySettings &settings)
   return "content_id=" + formatContentId(settings.contentId) +
          "&width=" + String(settings.width) +
          "&height=" + String(settings.height) +
-         "&colors=" + settings.colors;
+         "&colors=" + settings.colors +
+         "&version=" + String(EPD2_SELECTED_VERSION);
 }
 
 static bool waitForSetupButton(uint32_t windowSeconds)
@@ -697,12 +698,27 @@ static bool validMetadata(const MetadataResponse &response,
                       decodeError.c_str());
     return false;
   }
-  if (metadata["width"].as<uint16_t>() != settings.width ||
+  JsonVariantConst version = metadata["version"];
+  JsonVariantConst size = metadata["size"];
+  if (!version.is<uint8_t>() || version.as<uint8_t>() != EPD2_SELECTED_VERSION ||
+      !size.is<uint32_t>() ||
+      metadata["width"].as<uint16_t>() != settings.width ||
       metadata["height"].as<uint16_t>() != settings.height ||
-      metadata["size"].as<uint32_t>() != settings.bodyBytes ||
       strcmp(metadata["format"] | "", "EPD2") != 0)
   {
-    SerialLog::error("Image metadata dimensions, format, or declared size are invalid.");
+    SerialLog::error("Image metadata version, dimensions, format, or size are invalid.");
+    return false;
+  }
+
+  const size_t bodyBytes = size.as<uint32_t>();
+#if EPD2_FORMAT_VERSION == 1
+  if (bodyBytes != settings.bodyBytes)
+#else
+  const size_t minimumBodyBytes = 10 + settings.colorCount * 5;
+  if (bodyBytes < minimumBodyBytes)
+#endif
+  {
+    SerialLog::error("Image metadata declares an invalid EPD2 body size.");
     return false;
   }
 
@@ -717,7 +733,7 @@ static bool validMetadata(const MetadataResponse &response,
   imageMetadata.hash.toLowerCase();
   imageMetadata.responseId = responseId;
   imageMetadata.responseId.toLowerCase();
-  imageMetadata.bodyBytes = settings.bodyBytes;
+  imageMetadata.bodyBytes = bodyBytes;
   return true;
 }
 
@@ -921,6 +937,7 @@ static bool testImageServer(const String &apiBaseUrl, const String &apiKey,
                                    imageMetadata, failureReason);
 }
 
+#if EPD2_FORMAT_VERSION == 1
 static int readHttpBytes(esp_http_client_handle_t client, uint8_t *buffer,
                          size_t length)
 {
@@ -936,6 +953,7 @@ static int readHttpBytes(esp_http_client_handle_t client, uint8_t *buffer,
   }
   return static_cast<int>(received);
 }
+#endif
 
 static bool writeImagePlane(uint8_t plane, const uint8_t *data, size_t length,
                             size_t offset)
@@ -943,6 +961,227 @@ static bool writeImagePlane(uint8_t plane, const uint8_t *data, size_t length,
   return plane == 0 ? display.writeBlackChunk(data, length, offset)
                     : display.writeRedChunk(data, length, offset);
 }
+
+#if EPD2_FORMAT_VERSION == 2
+struct Epd2HttpInput
+{
+  esp_http_client_handle_t client;
+  mbedtls_sha256_context *sha;
+  size_t bytesToFetch;
+  size_t bytesUnread;
+  uint8_t buffer[EPD2_TRANSFER_BUFFER_SIZE];
+  size_t bufferPosition = 0;
+  size_t bufferLength = 0;
+  bool readFailed = false;
+  bool hashFailed = false;
+};
+
+struct Epd2PlaneOutput
+{
+  uint8_t plane;
+  size_t offset = 0;
+  bool writeFailed = false;
+};
+
+static bool readV2HttpByte(void *context, uint8_t *value)
+{
+  auto *input = static_cast<Epd2HttpInput *>(context);
+  if (input->bytesUnread == 0)
+    return false;
+  if (input->bufferPosition == input->bufferLength)
+  {
+    if (input->bytesToFetch == 0)
+    {
+      input->readFailed = true;
+      return false;
+    }
+    const size_t requested = input->bytesToFetch < sizeof(input->buffer)
+                                 ? input->bytesToFetch
+                                 : sizeof(input->buffer);
+    const int count = esp_http_client_read(
+        input->client, reinterpret_cast<char *>(input->buffer),
+        static_cast<int>(requested));
+    if (count <= 0)
+    {
+      input->readFailed = true;
+      return false;
+    }
+    if (mbedtls_sha256_update(input->sha, input->buffer,
+                              static_cast<size_t>(count)) != 0)
+    {
+      input->hashFailed = true;
+      return false;
+    }
+    input->bufferPosition = 0;
+    input->bufferLength = static_cast<size_t>(count);
+    input->bytesToFetch -= static_cast<size_t>(count);
+  }
+
+  *value = input->buffer[input->bufferPosition++];
+  --input->bytesUnread;
+  return true;
+}
+
+static bool writeV2PlaneBytes(void *context, const uint8_t *data,
+                              size_t length)
+{
+  auto *output = static_cast<Epd2PlaneOutput *>(context);
+  for (size_t i = 0; i < length; ++i)
+  {
+    const uint8_t converted = reverseByteBits(data[i]);
+    if (!writeImagePlane(output->plane, &converted, 1, output->offset))
+    {
+      output->writeFailed = true;
+      return false;
+    }
+    ++output->offset;
+  }
+  return true;
+}
+
+static uint32_t readBigEndianUint32(const uint8_t bytes[4])
+{
+  return (static_cast<uint32_t>(bytes[0]) << 24) |
+         (static_cast<uint32_t>(bytes[1]) << 16) |
+         (static_cast<uint32_t>(bytes[2]) << 8) |
+         static_cast<uint32_t>(bytes[3]);
+}
+
+static bool decodeV2ImageBody(esp_http_client_handle_t client,
+                              mbedtls_sha256_context &sha,
+                              const DisplaySettings &settings,
+                              size_t bodyBytes, String &failureReason,
+                              ServerFailure *failureClass)
+{
+  if (bodyBytes < 10 + settings.colorCount * 5)
+  {
+    failureReason = "The EPD2 v2 image is too small to contain its header and planes.";
+    return false;
+  }
+
+  Epd2HttpInput input{client, &sha, bodyBytes, bodyBytes};
+  uint8_t header[10]{};
+  bool headerComplete = true;
+  for (uint8_t &byte : header)
+  {
+    if (!readV2HttpByte(&input, &byte))
+    {
+      headerComplete = false;
+      break;
+    }
+  }
+  if (!headerComplete || input.bytesUnread != bodyBytes - sizeof(header))
+  {
+    if (input.hashFailed)
+    {
+      failureReason = "Could not verify the EPD2 image hash.";
+    }
+    else if (input.readFailed)
+    {
+      if (failureClass != nullptr)
+        *failureClass = ServerFailure::Unreachable;
+      failureReason = "The EPD2 v2 image ended before its header arrived.";
+    }
+    else
+    {
+      failureReason = "The EPD2 v2 image is too small to contain its header.";
+    }
+    return false;
+  }
+
+  Epd2Sizes sizes{};
+  const uint16_t width = static_cast<uint16_t>(header[5] << 8 | header[6]);
+  const uint16_t height = static_cast<uint16_t>(header[7] << 8 | header[8]);
+  if (memcmp(header, "EPD2", 4) != 0 || header[4] != 2 ||
+      width != settings.width || height != settings.height ||
+      header[9] != settings.colorCount ||
+      !calculateEpd2Sizes(width, height, header[9], sizes) ||
+      sizes.planeBytes != settings.planeBytes)
+  {
+    failureReason = "The EPD2 v2 header does not match the requested display specification.";
+    return false;
+  }
+  SerialLog::info("EPD2 v2 header validated; decoding image planes to the display.");
+
+  const size_t finalPixelBits =
+      (static_cast<size_t>(width) * height) % 8;
+  const uint8_t validLastByteMask =
+      finalPixelBits == 0
+          ? 0xFF
+          : static_cast<uint8_t>((1U << finalPixelBits) - 1U);
+  for (uint8_t plane = 0; plane < settings.colorCount; ++plane)
+  {
+    uint8_t lengthBytes[4]{};
+    bool lengthComplete = true;
+    for (uint8_t &byte : lengthBytes)
+    {
+      if (!readV2HttpByte(&input, &byte))
+      {
+        lengthComplete = false;
+        break;
+      }
+    }
+    if (!lengthComplete)
+    {
+      if (input.hashFailed)
+      {
+        failureReason = "Could not verify the EPD2 image hash.";
+      }
+      else if (input.readFailed)
+      {
+        if (failureClass != nullptr)
+          *failureClass = ServerFailure::Unreachable;
+        failureReason = "The EPD2 v2 image ended before a plane length arrived.";
+      }
+      else
+      {
+        failureReason = "The EPD2 v2 image ends before a plane length.";
+      }
+      return false;
+    }
+
+    const uint32_t encodedBytes = readBigEndianUint32(lengthBytes);
+    if (encodedBytes > input.bytesUnread)
+    {
+      failureReason = "An EPD2 v2 plane length exceeds the remaining image body.";
+      return false;
+    }
+
+    Epd2PlaneOutput output{plane};
+    if (!decodeEpd2V2Plane(encodedBytes, settings.planeBytes,
+                           validLastByteMask, &input, readV2HttpByte, &output,
+                           writeV2PlaneBytes))
+    {
+      if (input.hashFailed)
+      {
+        failureReason = "Could not verify the EPD2 image hash.";
+      }
+      else if (input.readFailed)
+      {
+        if (failureClass != nullptr)
+          *failureClass = ServerFailure::Unreachable;
+        failureReason = "The EPD2 v2 image ended before a plane was decoded.";
+      }
+      else if (output.writeFailed)
+      {
+        failureReason = "Could not stream decoded image data to the e-paper controller.";
+      }
+      else
+      {
+        failureReason = "An EPD2 v2 plane has invalid block data or decoded size.";
+      }
+      return false;
+    }
+  }
+
+  if (input.bytesUnread != 0 || input.bufferPosition != input.bufferLength)
+  {
+    failureReason = "The EPD2 v2 image contains trailing bytes.";
+    return false;
+  }
+  return true;
+}
+#endif
 
 static bool downloadAndDisplayImage(const String &apiBaseUrl,
                                     const String &apiKey,
@@ -1036,6 +1275,7 @@ static bool downloadAndDisplayImage(const String &apiBaseUrl,
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
   bool transferOk = mbedtls_sha256_starts(&sha, 0) == 0;
+#if EPD2_FORMAT_VERSION == 1
   uint8_t buffer[EPD2_TRANSFER_BUFFER_SIZE];
   uint8_t header[5];
   if (transferOk && readHttpBytes(client, header, sizeof(header)) != sizeof(header))
@@ -1128,11 +1368,30 @@ static bool downloadAndDisplayImage(const String &apiBaseUrl,
     }
     received += static_cast<size_t>(count);
   }
+#else
+  size_t received = 0;
+  if (transferOk)
+  {
+    transferOk = decodeV2ImageBody(client, sha, settings,
+                                   imageMetadata.bodyBytes, failureReason,
+                                   failureClass);
+    if (transferOk)
+      received = imageMetadata.bodyBytes;
+    else
+      SerialLog::error(failureReason.c_str());
+  }
+  else
+  {
+    failureReason = "Could not initialize EPD2 image hash verification.";
+    SerialLog::error(failureReason.c_str());
+  }
+#endif
 
   if (transferOk)
   {
+    char extraByteBuffer = 0;
     const int extraByte = esp_http_client_read(
-        client, reinterpret_cast<char *>(buffer), 1);
+        client, &extraByteBuffer, 1);
     if (extraByte != 0)
     {
       transferOk = false;
@@ -1159,7 +1418,11 @@ static bool downloadAndDisplayImage(const String &apiBaseUrl,
   mbedtls_sha256_free(&sha);
   if (!transferOk)
     return false;
+#if EPD2_FORMAT_VERSION == 1
   if (received != imageMetadata.bodyBytes - sizeof(header))
+#else
+  if (received != imageMetadata.bodyBytes)
+#endif
   {
     failureReason = "The EPD2 image has an unexpected size.";
     SerialLog::error(failureReason.c_str());

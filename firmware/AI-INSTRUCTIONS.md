@@ -220,8 +220,8 @@ After successfully connecting to Wi-Fi:
     integer; do not limit it to the example IDs 0 and 1. Width, height, color count,
     and color order are fixed by the selected hardware profile and must not be
     exposed as configuration settings.
-2.  Validate the JSON: `width`, `height`, `format=EPD2`, `response_id`, and
-    a size derived from the header and declared color count.
+2.  Validate the JSON: selected `version`, `width`, `height`, `format=EPD2`,
+    `response_id`, and the declared body size.
 3.  Compare the server hash with the volatile RTC-RAM cache of the last
     successfully displayed image. Never store an image hash in NVS or other
     persistent storage. Clear the cache after resets other than scheduled
@@ -232,14 +232,19 @@ After successfully connecting to Wi-Fi:
     -   POST the binary image endpoint with `response_id`;
     -   optionally use `If-None-Match`/ETag;
     -   validate the response status;
-    -   validate and consume the five-byte header;
-    -   stream exactly the declared variable-size body;
-    -   write each logical color plane directly to controller RAM in the
-        declared order;
+    -   validate the selected version's header and consume exactly the
+        declared variable-size body;
+    -   stream V1 planes or decode V2 block records directly to controller
+        RAM in the declared order;
     -   trigger the controller refresh according to the verified hardware record;
     -   wait for BUSY completion with a timeout;
     -   update the volatile RTC-RAM hash cache only after the complete
         transfer and successful refresh.
+
+Each PlatformIO environment must select exactly one EPD2 version using
+`EPD2_FORMAT_VERSION`; never add runtime negotiation or fallback between V1
+and V2. The current `esp32-v2` environment selects V2 and `esp32-v1` preserves
+the V1 implementation for compatible future hardware.
 6.  Disable Wi-Fi and any peripherals that are no longer needed.
 7.  Put the ESP32 into deep sleep for one hour.
 
