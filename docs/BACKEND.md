@@ -2,8 +2,12 @@
 
 The backend generates EPD2 images for display configurations submitted by
 multiple devices and exposes metadata and binary image data through the EPD2
-API. The shared transport format is defined in
-[EPD2-SPECIFICATION.md](./EPD2-SPECIFICATION.md).
+API. The format is defined in [EPD2_v1.md](./EPD2_v1.md); the shared delivery
+contract is in [EPD2-HTTP-INTERFACE.md](./EPD2-HTTP-INTERFACE.md).
+
+The current backend emits V1 only. It does not yet implement the proposed
+version selection or return a `version` metadata field; supplying `VERSION`
+does not currently select V2. Version-aware delivery requires backend changes.
 
 ## Requirements
 

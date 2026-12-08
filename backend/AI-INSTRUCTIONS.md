@@ -8,8 +8,11 @@ picture frame.
 Before making any changes, read in full:
 
 1.  `../docs/EPD2-SPECIFICATION.md`
-2.  this file
-3.  the existing backend code and configuration
+2.  `../docs/EPD2_v1.md`
+3.  `../docs/EPD2_v2.md`
+4.  `../docs/EPD2-HTTP-INTERFACE.md`
+5.  this file
+6.  the existing backend code and configuration
 
 The EPD2 specification is the binding interface to the firmware. Do not
 change it independently. If a change appears technically necessary,
@@ -18,15 +21,16 @@ first explain why and propose a coordinated specification change.
 ## Goal
 
 The current example generates configurable weekday/date or legacy example
-images, converts them into the EPD2 format, and serves them over HTTP. It has
-no upload or user-provided image endpoint.
+images, converts them into EPD2 V1, and serves them over HTTP. It has no upload
+or user-provided image endpoint. Version selection and the `version` response
+field in the shared interface are not yet implemented.
 
 The firmware should download the image only when its SHA-256 hash has
 changed.
 
 ## Required image output
 
-Generate exactly the format defined in `../docs/EPD2-SPECIFICATION.md`:
+For V1, generate exactly the format defined in `../docs/EPD2_v1.md`:
 
 -   A five-byte header containing width, height, and color-plane count.
 -   1 bit per pixel per logical color plane.
@@ -37,12 +41,13 @@ Generate exactly the format defined in `../docs/EPD2-SPECIFICATION.md`:
 -   Each named color: matching plane bit set.
 -   Controller polarity and conversion remain firmware concerns.
 
-The exact bit order within each byte is explicitly marked in the
-specification as requiring verification against the firmware hardware record.
-Implement the logical encoding cleanly and encapsulate the byte-packing
-decision so it can be adjusted once the firmware/driver inspection
-confirms it. Document the convention actually used. Do not claim it is
+The logical encoding uses LSB-first byte packing as defined in the format
+specification. Keep the byte-packing decision encapsulated and verify the
+hardware conversion against the firmware hardware record. Do not claim it is
 hardware-verified until tests prove that.
+
+For version-aware backend work, also implement V2 as defined in
+`../docs/EPD2_v2.md`; use V1 when the request omits the version.
 
 ## Image processing
 
@@ -55,8 +60,8 @@ Requirements:
 2.  Quantize colors deterministically according to the supported color list.
 3.  Make dithering optional only if it is configurable and documented.
 4.  Ensure no pixel is set in more than one plane.
-5.  Validate the five-byte header and exact variable body length before
-    publication.
+5.  Validate the header and exact body length for the selected version before
+    publication; V1 uses a five-byte header.
 
 Keep image processing maintainable and separate from HTTP controllers
 and filesystem access.
@@ -78,7 +83,7 @@ For content generation, implement these exact example variants:
 
 ## HTTP endpoints
 
-Implement the endpoints defined in the shared specification:
+Implement the endpoints defined in `../docs/EPD2-HTTP-INTERFACE.md`:
 
 ### `POST /api/display/current`
 
@@ -88,6 +93,8 @@ URL query parameter. Accept content ID, width, height, and ordered
 colors through `CONTENT_ID`/`content_id`, `WIDTH`/`width`/
 `display_width`, `HEIGHT`/`height`/`display_height`, and
 `COLORS`/`colors`/`color_config`/`display_colors`.
+The target interface also accepts optional `VERSION`/`version`: absent means
+V1; an explicit value must be `1` or `2`. Invalid values return `400`.
 
 Missing or invalid keys return `403 Forbidden`. Unknown content IDs return
 `404 Not Found`. Invalid geometry or colors return `400 Bad Request`.
@@ -99,12 +106,15 @@ Return JSON metadata containing:
 - `width`
 - `height`
 - `format`
+- `version`
 - `size`
 - `url`
 
 The hash is SHA-256 over the complete EPD2 body including the header. The
 response ID is SHA-256 over the canonical configuration:
-`content_id=<id>|width=<width>|height=<height>|colors=<ordered-colors>`.
+`content_id=<id>|width=<width>|height=<height>|colors=<ordered-colors>`
+for V1, with `|version=2` appended for V2. Explicit and default V1 requests
+use the same ID.
 
 ### `POST /api/display/image`
 
@@ -121,9 +131,10 @@ specification. If the ETag matches, the endpoint may return
 
 ## Example image cache
 
-The example stores generated PNG and EPD files under `storage/`, keyed by
-content ID, dimensions, ordered colors, and date when required. Reuse a cache
-entry only after the header and exact variable body length have been validated.
+The example stores generated PNG and EPD files under `storage/`. The target
+cache must distinguish content ID, dimensions, ordered colors, format version,
+and date when required. Reuse an entry only after the selected format's header
+and exact body length have been validated.
 Generate temporary files in the same directory and replace cache files only
 after successful generation. The metadata endpoint calculates SHA-256 from the
 cached complete EPD body. Maintain a response-ID-to-configuration mapping so

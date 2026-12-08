@@ -99,8 +99,12 @@ original firmware code and it will do it within minutes.
 - [`backend/`](./backend/) — PHP image-generation and EPD2 API.
 - [`firmware/`](./firmware/) — pioarduino/PlatformIO ESP32 firmware project.
 - [`display_simulate/`](./display_simulate/) — cross-platform desktop EPD2 display simulator.
-- [`docs/EPD2-SPECIFICATION.md`](./docs/EPD2-SPECIFICATION.md) — shared
-  backend/firmware image protocol.
+- [`docs/EPD2-SPECIFICATION.md`](./docs/EPD2-SPECIFICATION.md) — EPD2 binary
+  format versions.
+- [`docs/EPD2-HTTP-INTERFACE.md`](./docs/EPD2-HTTP-INTERFACE.md) — shared
+  backend/firmware HTTP interface and delivery rules.
+- [`docs/EPD2-FIRMWARE-STREAMING.md`](./docs/EPD2-FIRMWARE-STREAMING.md) —
+  firmware streaming requirements.
 - [`docs/HARDWARE.md`](./docs/HARDWARE.md) — display, board, and driver
   verification record.
 - [`docs/BACKEND.md`](./docs/BACKEND.md) — backend requirements and API details.

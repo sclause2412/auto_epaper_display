@@ -62,6 +62,10 @@ setup-entry blink remains available even when status indication is disabled.
 
 ## Image updates and power
 
+The shared V1 delivery requirements are documented in
+[EPD2-FIRMWARE-STREAMING.md](./EPD2-FIRMWARE-STREAMING.md) and
+[EPD2-HTTP-INTERFACE.md](./EPD2-HTTP-INTERFACE.md).
+
 Any non-negative 64-bit integer content ID can be configured; the example IDs
 0 and 1 are not hardcoded as the only choices. Display width, height, color
 count, and ordered color string are fixed in the firmware profile:
@@ -69,6 +73,8 @@ count, and ordered color string are fixed in the firmware profile:
 only this supported configuration. The device sends the content ID and these
 fixed display parameters, together with the API key, in a POST to
 `/api/display/current`. The server returns both `hash` and `response_id`.
+The existing firmware sends no format version and ignores a metadata `version`
+field; the proposed interface defaults such requests to V1.
 
 The device compares the image hash with the last successfully displayed hash
 and downloads only changed images. The image POST includes `response_id`;

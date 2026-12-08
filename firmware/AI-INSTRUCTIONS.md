@@ -8,9 +8,12 @@ e-paper picture frame.
 Before making any changes, read in full:
 
 1.  `../docs/EPD2-SPECIFICATION.md`
-2.  this file
-3.  `../docs/HARDWARE.md`
-4.  the existing firmware and board configuration
+2.  `../docs/EPD2_v1.md`
+3.  `../docs/EPD2-HTTP-INTERFACE.md`
+4.  `../docs/EPD2-FIRMWARE-STREAMING.md`
+5.  this file
+6.  `../docs/HARDWARE.md`
+7.  the existing firmware and board configuration
 
 The EPD2 specification is the binding interface to the PHP backend. Do
 not change it independently. If a change is necessary, propose it first
@@ -69,7 +72,7 @@ Do not use guessed commands. Values such as `0x10`, `0x13`, or `0x12` must
 only be used when they are documented for this exact hardware.
 
 The firmware must convert the logical EPD2 format in
-`../docs/EPD2-SPECIFICATION.md` into the representation expected by the
+`../docs/EPD2_v1.md` into the representation expected by the
 controller. If bit order or polarity differs, transform data
 block-by-block using constant memory.
 
@@ -338,8 +341,7 @@ Create build and test instructions and verify at least:
     one hour, regardless of the configured update interval. Start a new
     five-attempt cycle after that hour.
 
-Test display orientation, bit order, and color mapping with the test
-images listed in the EPD2 specification on real hardware.
+For hardware verification, see `../docs/HARDWARE.md`.
 
 ## Working rules
 
