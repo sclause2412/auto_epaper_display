@@ -17,9 +17,15 @@ internal sealed record Settings(
 
 internal sealed record Metadata(string Hash, string ResponseId);
 
+internal sealed record NetworkExchange(
+    DateTime Started, string Method, string Url, string RequestHeaders, string RequestBody,
+    string? Status, string ResponseHeaders, byte[] ResponseBody, bool ResponseIncomplete, string? Error);
+
 internal sealed class SimulatorProtocol : IDisposable
 {
     private readonly HttpClient client;
+
+    public Action<NetworkExchange>? ExchangeCompleted { get; set; }
 
     public SimulatorProtocol(HttpMessageHandler? handler = null)
     {
@@ -80,25 +86,66 @@ internal sealed class SimulatorProtocol : IDisposable
         using var request = new HttpRequestMessage(HttpMethod.Post, settings.BaseUrl + "/api/display/" + operation);
         request.Headers.Add("X-API-Key", settings.ApiKey);
         request.Content = new FormUrlEncodedContent(parameters);
-        using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        if (response.StatusCode != HttpStatusCode.OK)
-            throw new InvalidDataException($"{operation}: HTTP {(int)response.StatusCode}.");
-        if (response.Content.Headers.ContentLength is long declared && declared > limit)
-            throw new InvalidDataException($"{operation}: response is too large.");
-        await using Stream input = await response.Content.ReadAsStreamAsync(token);
-        using var output = new MemoryStream();
-        byte[] buffer = new byte[8192];
-        int count;
-        while ((count = await input.ReadAsync(buffer, token)) != 0)
+        DateTime started = DateTime.Now;
+        string requestBody = await request.Content.ReadAsStringAsync(token);
+        _ = request.Content.Headers.ContentLength;
+        string requestHeaders = FormatHeaders(request.Headers, request.Content.Headers);
+        string? status = null;
+        string responseHeaders = "";
+        string? captureError = null;
+        bool bodyFullyRead = false;
+        byte[]? body = null;
+        using var captured = new MemoryStream();
+        try
         {
-            if (output.Length + count > limit)
-                throw new InvalidDataException($"{operation}: response is too large.");
-            output.Write(buffer, 0, count);
+            using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            status = $"HTTP/{response.Version} {(int)response.StatusCode} {response.ReasonPhrase}";
+            responseHeaders = FormatHeaders(response.Headers, response.Content.Headers);
+            string? validationError = response.StatusCode != HttpStatusCode.OK
+                ? $"{operation}: HTTP {(int)response.StatusCode}."
+                : response.Content.Headers.ContentLength is long declared && declared > limit
+                    ? $"{operation}: response is too large."
+                    : null;
+            try
+            {
+                await using Stream input = await response.Content.ReadAsStreamAsync(token);
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = await input.ReadAsync(buffer, token)) != 0)
+                {
+                    captured.Write(buffer, 0, count);
+                    if (validationError is null && captured.Length > limit)
+                        validationError = $"{operation}: response is too large.";
+                }
+                bodyFullyRead = response.Content.Headers.ContentLength is not long length || captured.Length == length;
+            }
+            catch (Exception error) when (validationError is not null &&
+                                          (error is IOException or HttpRequestException or OperationCanceledException))
+            {
+                captureError = $"Could not fully read response body: {error.Message}";
+            }
+            if (validationError is not null)
+                throw new InvalidDataException(validationError);
+            if (!bodyFullyRead)
+                throw new InvalidDataException($"{operation}: response is incomplete.");
+            return body = captured.ToArray();
         }
-        if (response.Content.Headers.ContentLength is long length && output.Length != length)
-            throw new InvalidDataException($"{operation}: response is incomplete.");
-        return output.ToArray();
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
+        {
+            captureError = captureError is null ? error.Message : $"{error.Message}\n{captureError}";
+            throw;
+        }
+        finally
+        {
+            ExchangeCompleted?.Invoke(new NetworkExchange(started, request.Method.Method, request.RequestUri!.ToString(),
+                requestHeaders, requestBody, status, responseHeaders, body ?? captured.ToArray(),
+                status is not null && !bodyFullyRead, captureError));
+        }
     }
+
+    private static string FormatHeaders(params System.Net.Http.Headers.HttpHeaders[] groups) =>
+        string.Join("\n", groups.SelectMany(group => group)
+            .Select(header => $"{header.Key}: {string.Join(", ", header.Value)}"));
 
     public async Task<Metadata> GetMetadataAsync(Settings settings, CancellationToken token)
     {

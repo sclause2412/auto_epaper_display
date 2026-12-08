@@ -3,10 +3,13 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Styling;
 
 namespace DisplaySimulator;
 
@@ -14,6 +17,7 @@ internal sealed class MainWindow : Window
 {
     private sealed record SavedSettings(string Width, string Height, string Colors, string Url,
         string ApiKey, string ContentId, string Interval, int ZoomPercent = 100);
+    private sealed record LogEntry(string Text, NetworkExchange? Exchange);
 
     private static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
     private static readonly JsonSerializerOptions SettingsJsonOptions = new() { WriteIndented = true };
@@ -30,10 +34,7 @@ internal sealed class MainWindow : Window
     private readonly Button zoomReset = new() { Content = "100 %", Padding = new Thickness(8, 3), MinWidth = 64 };
     private readonly Button zoomIn = new() { Content = "+", Padding = new Thickness(8, 3) };
     private readonly TextBlock status = new() { Text = "Not started", TextWrapping = TextWrapping.Wrap };
-    private readonly TextBox log = new()
-    {
-        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap
-    };
+    private readonly ListBox log = new();
     private readonly Image image = new()
     {
         Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -48,12 +49,12 @@ internal sealed class MainWindow : Window
         TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Black, Margin = new Thickness(10)
     };
     private readonly SimulatorProtocol protocol = new();
+    private NetworkWindow? networkWindow;
     private CancellationTokenSource? active;
     private WriteableBitmap? bitmap;
     private int screenWidth = 800;
     private int screenHeight = 480;
     private int zoomPercent = 100;
-    private int logLines;
 
     public MainWindow()
     {
@@ -126,6 +127,41 @@ internal sealed class MainWindow : Window
         Grid.SetRow(logTitle, 3);
         right.Children.Add(logTitle);
         ScrollViewer.SetVerticalScrollBarVisibility(log, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(log, ScrollBarVisibility.Auto);
+        log.Styles.Add(new Style(selector => selector.OfType<ListBoxItem>())
+        {
+            Setters =
+            {
+                new Setter(MinHeightProperty, 0d),
+                new Setter(PaddingProperty, new Thickness(4, 1)),
+                new Setter(MarginProperty, new Thickness(0)),
+                new Setter(BorderThicknessProperty, new Thickness(0))
+            }
+        });
+        log.ItemTemplate = new FuncDataTemplate<LogEntry>((_, _) =>
+        {
+            var text = new TextBlock { TextWrapping = TextWrapping.NoWrap, LineHeight = 21 };
+            text.Bind(TextBlock.TextProperty, new Binding(nameof(LogEntry.Text)));
+            return text;
+        }, supportsRecycling: true);
+        log.SelectionChanged += (_, _) =>
+        {
+            if (log.SelectedItem is not LogEntry { Exchange: not null } entry) return;
+            log.SelectedItem = null;
+            if (networkWindow is null)
+            {
+                var window = new NetworkWindow();
+                networkWindow = window;
+                window.Closed += (_, _) => networkWindow = null;
+                window.SetExchange(entry.Exchange);
+                window.Show(this);
+            }
+            else
+            {
+                networkWindow.SetExchange(entry.Exchange);
+                networkWindow.Activate();
+            }
+        };
         Grid.SetRow(log, 4);
         right.Children.Add(log);
 
@@ -170,6 +206,8 @@ internal sealed class MainWindow : Window
             };
         start.Click += (_, _) => Start();
         stop.Click += (_, _) => Stop();
+        protocol.ExchangeCompleted = exchange =>
+            Message($"🌐  {exchange.Method} {exchange.Url} — {exchange.Status ?? "No response"}", exchange);
         Closed += (_, _) =>
         {
             Stop();
@@ -256,16 +294,10 @@ internal sealed class MainWindow : Window
         panel.Children.Add(field);
     }
 
-    private void Message(string text)
+    private void Message(string text, NetworkExchange? exchange = null)
     {
-        if (++logLines > 200)
-        {
-            int newline = (log.Text ?? "").IndexOf('\n');
-            log.Text = newline >= 0 ? log.Text![(newline + 1)..] : "";
-            logLines = 200;
-        }
-        log.Text += $"{DateTime.Now:T}  {text}\n";
-        log.CaretIndex = log.Text.Length;
+        log.Items.Add(new LogEntry($"{DateTime.Now:T}  {text}", exchange));
+        log.ScrollIntoView(log.Items.Count - 1);
     }
 
     private void SetFieldsEnabled(bool enabled)
@@ -389,6 +421,11 @@ internal sealed class MainWindow : Window
         }
         finally
         {
+            if (ReferenceEquals(active, cancellation))
+            {
+                active = null;
+                SetFieldsEnabled(true);
+            }
             cancellation.Dispose();
         }
     }

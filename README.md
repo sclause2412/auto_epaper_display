@@ -126,7 +126,23 @@ API key, content ID, dimensions, ordered color names, and update interval.
 Settings are saved when edited and restored on startup
 from `settings.json` next to the executable. This includes the API key in
 plaintext; protect the file from unauthorized access and ensure the executable
-directory is writable. The key is not logged; use HTTPS for untrusted networks.
+directory is writable. The key is not written to the normal log; use HTTPS for
+untrusted networks.
+Every HTTP request is automatically recorded and receives a 🌐 log entry. Click
+the entry to inspect its method, URL, request and response headers, form body,
+status and response body (including HTTP errors); binary responses are displayed
+as space-separated hexadecimal bytes in a monospaced font. Large response bodies
+are displayed in navigable pages; no captured data is discarded. The details
+are grouped into request and response sections; text in each section or page
+can be selected and copied. The log and
+complete captured bodies are retained in memory until the simulator closes,
+without a size or entry limit, so memory usage can grow.
+Responses interrupted by a timeout, cancellation or connection failure are
+marked incomplete. Headers are those exposed by HttpClient, not a wire capture:
+transport-added headers such as Host or cookies may be absent. The details
+contain API keys and other secrets; take care when copying or sharing them.
+Recording error or oversized bodies can delay error handling until the response
+is read or the normal request timeout expires.
 At 100% zoom, the display is shown at one screen pixel per simulated pixel,
 independently of window size and display scaling. Use the zoom buttons to adjust
 the view from 25% to 400%, or click the percentage to reset it to 100%.
@@ -161,9 +177,6 @@ Alternatively, with the .NET 10 SDK installed, run from source:
 ```sh
 dotnet run --project display_simulate/DisplaySimulator.csproj
 ```
-
-Run the focused protocol and headless UI tests with
-`dotnet run --project display_simulate/tests/DisplaySimulator.Tests.csproj`.
 
 The simulator starts its first check immediately, retains the image during
 simulated sleep, validates EPD2
